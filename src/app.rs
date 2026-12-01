@@ -46,6 +46,10 @@ pub struct RoxyApp {
     dwm_applied: bool,
     /// 首帧把无边框窗口摆到主屏右下角。
     placed: bool,
+    /// 系统托盘图标；Windows 之外为 `None`。Drop 时移除图标。
+    _tray: Option<crate::tray::Tray>,
+    /// 启动收进托盘的阶段：0 首帧保持透明、1 待隐藏、2 已完成。
+    hide_stage: u8,
     /// 鼠标滚轮/快捷键调整的显示比例。
     scale: f32,
     /// 已经同步到窗口尺寸的比例，避免每帧重复发命令。
@@ -78,12 +82,25 @@ impl RoxyApp {
             .name("roxy-rime".to_owned())
             .spawn(crate::rime::warm_up);
 
-        // 模型请求在独立线程里跑；每个增量都唤醒界面重绘。
+        // 模型请求在独立线程里跑；每个增量都唤醒界面重绘。收进托盘时不唤醒，
+        // 避免隐藏窗口上的空转重绘。
         let llm_context = context.clone();
-        let llm = crate::llm::Llm::spawn(move || llm_context.request_repaint());
+        let llm = crate::llm::Llm::spawn(move || {
+            if crate::tray::pet_visible() {
+                llm_context.request_repaint();
+            }
+        });
 
-        // 监听线程收到按键时主动唤醒界面；空闲时不产生无意义重绘。
-        let listener = keys::Listener::start(move || context.request_repaint());
+        // 监听线程收到按键时主动唤醒界面；空闲或收在托盘里时不产生无意义重绘。
+        let listener = keys::Listener::start(move || {
+            if crate::tray::pet_visible() {
+                context.request_repaint();
+            }
+        });
+
+        // 托盘图标从启动时就挂上；创建失败就保持正常窗口显示。
+        let tray = crate::tray::Tray::start(&creation.egui_ctx);
+
         Self {
             listener,
             activity: activity::Activity::default(),
@@ -97,6 +114,12 @@ impl RoxyApp {
             transparency,
             dwm_applied: false,
             placed: false,
+            hide_stage: if start_hidden() && tray.is_some() {
+                0
+            } else {
+                2
+            },
+            _tray: tray,
             scale: initial_scale(),
             applied_scale: 1.0,
             ctrl: false,
@@ -125,8 +148,7 @@ impl RoxyApp {
         if self.placed {
             return;
         }
-        self.placed = true;
-
+        // 首帧可能还拿不到显示器尺寸，留到下一帧再试，避免窗口停在默认位置。
         let Some(monitor) = context.input(|input| input.viewport().monitor_size) else {
             return;
         };
@@ -134,6 +156,7 @@ impl RoxyApp {
             .input(|input| input.viewport().inner_rect.map(|rect| rect.size()))
             .unwrap_or_else(base_size);
         self.move_to_corner(context, monitor, size);
+        self.placed = true;
     }
 
     /// 把窗口摆到主屏右下角，`size` 是窗口（缩放后）的尺寸。
@@ -248,6 +271,11 @@ impl RoxyApp {
     }
 }
 
+/// 启动时是否收进托盘；默认直接显示，`ROXY_START_HIDDEN=1` 可改为只在托盘里。
+fn start_hidden() -> bool {
+    std::env::var_os("ROXY_START_HIDDEN").is_some()
+}
+
 /// 窗口基准尺寸，缩放只按比例乘它。
 fn base_size() -> egui::Vec2 {
     egui::vec2(BASE_SIZE[0], BASE_SIZE[1])
@@ -309,6 +337,24 @@ impl eframe::App for RoxyApp {
     fn update(&mut self, context: &egui::Context, frame: &mut eframe::Frame) {
         self.apply_transparency(frame);
         self.place_once(context);
+        if let Some(hwnd) = crate::window::window_handle(frame) {
+            crate::tray::set_pet_hwnd(hwnd);
+        }
+
+        // 启动时默认收进托盘：首帧什么都不画，让 eframe 强制显示窗口时是透明的；
+        // 第二帧再把它隐藏，用户看不到立绘闪一下。
+        match self.hide_stage {
+            0 => {
+                self.hide_stage = 1;
+                context.request_repaint();
+                return;
+            }
+            1 => {
+                crate::tray::hide_pet();
+                self.hide_stage = 2;
+            }
+            _ => {}
+        }
 
         let now = Instant::now();
         let events = self.listener.poll();
@@ -368,6 +414,10 @@ impl eframe::App for RoxyApp {
         } else {
             Duration::from_secs(1)
         };
+        // 收进托盘后不再排重绘：隐藏窗口收不到绘制消息时会让事件循环空转。
+        if !crate::tray::pet_visible() {
+            return;
+        }
         context.request_repaint_after(interval);
     }
 }

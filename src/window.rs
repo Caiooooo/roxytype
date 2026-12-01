@@ -47,3 +47,21 @@ pub fn enable_transparency(frame: &eframe::Frame) -> bool {
 pub fn enable_transparency(_frame: &eframe::Frame) -> bool {
     true
 }
+
+/// 取出窗口的原生句柄，托盘需要用它显示 / 隐藏立绘。
+#[cfg(target_os = "windows")]
+pub fn window_handle(frame: &eframe::Frame) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = frame.window_handle().ok()?;
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return None;
+    };
+    Some(win32.hwnd.get())
+}
+
+/// 其他平台暂不支持托盘，不需要原生句柄。
+#[cfg(not(target_os = "windows"))]
+pub fn window_handle(_frame: &eframe::Frame) -> Option<isize> {
+    None
+}
