@@ -70,7 +70,7 @@ RoxyType 是一个 **Rust + eframe/egui** 的单窗口桌面宠物,原生支持 
 ```mermaid
 flowchart LR
     K[全局键盘] --> P[平台适配层<br/>Raw Input / CGEventTap / XRecord]
-    P -->|KeyEvent { key, edge }| UI[egui 界面线程]
+    P -->|"KeyEvent { key, edge }"| UI[egui 界面线程]
     UI --> AV[立绘动画<br/>倾斜 / 挤压回弹]
     UI --> IME[拼音引擎<br/>组合 / 候选 / 提交]
     IME -->|提交的汉字| LLM[本机 Ollama<br/>qwen3:0.6b]
