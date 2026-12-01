@@ -5,7 +5,10 @@ use eframe::egui;
 
 mod app;
 mod fonts;
+mod ime;
 mod keys;
+mod llm;
+mod rime;
 mod window;
 
 fn main() -> eframe::Result<()> {
@@ -13,7 +16,7 @@ fn main() -> eframe::Result<()> {
         // 桌宠形态：透明、无边框、置顶的独立立绘窗口。
         viewport: egui::ViewportBuilder::default()
             .with_title("Roxy")
-            .with_inner_size([300.0, 380.0])
+            .with_inner_size(app::BASE_SIZE)
             .with_transparent(true)
             .with_decorations(false)
             .with_resizable(false)

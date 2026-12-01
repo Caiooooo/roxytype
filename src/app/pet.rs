@@ -1,30 +1,32 @@
-//! 桌宠视图：立在桌面上的立绘 + 按键触发的对话气泡。
+//! 桌宠视图：立在桌面上的立绘 + 模型台词气泡。
 
 use eframe::egui;
 
 use crate::app::avatar::Avatar;
 
-/// 气泡预留的顶部高度。
+/// 气泡预留的顶部高度（缩放前的基准值）。
 pub const BUBBLE_HEIGHT: f32 = 96.0;
+/// 气泡顶部相对窗口顶部的偏移：让气泡底部靠近立绘头部，而不是悬在窗口最上面。
+const BUBBLE_TOP_OFFSET: f32 = 64.0;
 
 /// 画出立绘，占满剩余空间。
 pub fn avatar(ui: &mut egui::Ui, avatar: &mut Avatar) {
     avatar.show(ui, ui.available_height());
 }
 
-/// 浮在立绘上方的气泡，`alpha` 负责淡入淡出。
+/// 浮在立绘上方的气泡，`alpha` 负责淡入淡出，`scale` 跟随窗口缩放。
 ///
-/// `typed` 是最近输入的文字（为空时只显示台词），`persona` 是洛琪希的反应。
-pub fn bubble(context: &egui::Context, typed: Option<&str>, persona: &str, alpha: f32) {
-    let typed = typed.map(compact).unwrap_or_default();
-
+/// 只显示模型给出的台词；按键与拼音组合不出现在界面上。
+pub fn bubble(context: &egui::Context, text: &str, alpha: f32, scale: f32) {
+    let scale = scale.clamp(0.5, 2.5);
     /// 白底上的正文颜色。
     const TEXT: egui::Color32 = egui::Color32::from_rgb(28, 28, 32);
-    /// 白底上的次要文字颜色。
-    const MUTED: egui::Color32 = egui::Color32::from_rgb(96, 96, 104);
 
     egui::Area::new(egui::Id::new("roxy-bubble"))
-        .anchor(egui::Align2::CENTER_TOP, egui::Vec2::ZERO)
+        .anchor(
+            egui::Align2::CENTER_TOP,
+            egui::Vec2::new(0.0, BUBBLE_TOP_OFFSET * scale),
+        )
         .order(egui::Order::Foreground)
         .interactable(false)
         .show(context, |ui| {
@@ -37,7 +39,10 @@ pub fn bubble(context: &egui::Context, typed: Option<&str>, persona: &str, alpha
                     egui::Color32::from_rgba_unmultiplied(0, 0, 0, 18),
                 ))
                 .corner_radius(14)
-                .inner_margin(egui::Margin::symmetric(14, 10))
+                .inner_margin(egui::Margin::symmetric(
+                    (14.0 * scale).round() as i8,
+                    (10.0 * scale).round() as i8,
+                ))
                 .shadow(egui::epaint::Shadow {
                     offset: [0, 3],
                     blur: 16,
@@ -45,69 +50,11 @@ pub fn bubble(context: &egui::Context, typed: Option<&str>, persona: &str, alpha
                     color: egui::Color32::from_black_alpha(40),
                 })
                 .show(ui, |ui| {
-                    ui.set_max_width(250.0);
-                    if typed.is_empty() {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(persona).size(15.0).color(TEXT),
-                            )
+                    ui.set_max_width(250.0 * scale);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).size(15.0 * scale).color(TEXT))
                             .wrap(),
-                        );
-                    } else {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(&typed).size(15.0).color(TEXT))
-                                .wrap(),
-                        );
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(persona).size(11.5).color(MUTED),
-                            )
-                            .wrap(),
-                        );
-                    }
+                    );
                 });
         });
-}
-
-/// 压成一行、只保留尾部，避免长文本把气泡撑爆。
-fn compact(typed: &str) -> String {
-    /// 气泡里最多显示多少个字符。
-    const MAX: usize = 28;
-
-    let flattened: String = typed
-        .chars()
-        .map(|character| match character {
-            '\n' => ' ',
-            other => other,
-        })
-        .collect();
-    let count = flattened.chars().count();
-    if count <= MAX {
-        return flattened;
-    }
-    let skip = count - MAX;
-    let start = flattened
-        .char_indices()
-        .nth(skip)
-        .map(|(index, _)| index)
-        .unwrap_or(0);
-    format!("…{}", &flattened[start..])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::compact;
-
-    #[test]
-    fn keeps_short_text_and_tails_long_text() {
-        assert_eq!(compact("hi"), "hi");
-        assert_eq!(compact("a\nb"), "a b");
-
-        let long = "0123456789".repeat(4);
-        let tail = compact(&long);
-        assert!(tail.starts_with('…'));
-        assert_eq!(tail.chars().count(), 29);
-        assert!(tail.ends_with(&long[long.len() - 5..]));
-    }
 }
